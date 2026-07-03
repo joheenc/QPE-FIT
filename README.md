@@ -4,8 +4,8 @@ This repository contains the code for `QPE-FIT`, a Bayesian parameter estimation
 
 `QPE-FIT` provides two forward models, selected at the command line with `qpe-fit --model {geodesic,analytic}`:
 
-- **`geodesic`** (default): the full post-Newtonian Kerr EMRI-disk trajectory, fit by [nested sampling](https://en.wikipedia.org/wiki/Nested_sampling_algorithm) with [UltraNest](https://johannesbuchner.github.io/UltraNest) (`--sampler ns`).
-- **`analytic`**: a fast closed-form nodal + apsidal eruption-timing model, fit directly in time space with [emcee](https://emcee.readthedocs.io/) (`--sampler mcmc`). It is ~10⁴× cheaper than the geodesic integration and self-seeds (period scan → MAP → covariance), so no initial guess is required.
+- **`analytic`** (default): a fast closed-form nodal + apsidal eruption-timing model, fit directly in time space with [emcee](https://emcee.readthedocs.io/) (`--sampler mcmc`). It is ~10⁴× cheaper than the geodesic integration and self-seeds (period scan → MAP → covariance), so no initial guess is required.
+- **`geodesic`**: the full post-Newtonian Kerr EMRI-disk trajectory, fit by [nested sampling](https://en.wikipedia.org/wiki/Nested_sampling_algorithm) with [UltraNest](https://johannesbuchner.github.io/UltraNest) (`--sampler ns`).
 
 The [original paper](https://arxiv.org/abs/2508.20162) used Markov Chain Monte Carlo on the geodesic model.
 
@@ -56,14 +56,14 @@ qpe-gen --params params.json --windows windows.txt --output-timings timings.txt
 - `--pn`: Force the PN trajectory even for a non-evolving orbit (default: exact geodesic when `adot = edot = 0`)
 
 ### `qpe-fit`
-Fit QPE timings to estimate system parameters. The model and sampler are chosen with `--model {geodesic,analytic}` and `--sampler {ns,mcmc}` (default `--model geodesic --sampler ns`; the `analytic` model defaults to `--sampler mcmc`). All remaining options are forwarded to the selected backend, e.g. `qpe-fit --model analytic --sampler mcmc --help`.
+Fit QPE timings to estimate system parameters. The model and sampler are chosen with `--model {geodesic,analytic}` and `--sampler {ns,mcmc}` (default `--model analytic --sampler mcmc`; the `geodesic` model defaults to `--sampler ns`). All remaining options are forwarded to the selected backend, e.g. `qpe-fit --model geodesic --sampler ns --help`.
 
-#### `--model geodesic --sampler ns` (default)
+#### `--model geodesic --sampler ns`
 Nested-sampling inference on the full post-Newtonian Kerr EMRI-disk trajectory.
 
 **Usage:**
 ```bash
-qpe-fit --gpu    # == qpe-fit --model geodesic --sampler ns --gpu
+qpe-fit --model geodesic --gpu    # geodesic model + nested sampling
 ```
 
 **Arguments:**
@@ -105,12 +105,12 @@ The script fits for up to 15 parameters. The disk-geometry parameters (`theta_d`
 - `adot`: Rate of change of the semimajor axis $da/dt$ ($R_g$/s); `0` = no semimajor-axis evolution.
 - `edot`: Rate of change of the eccentricity $de/dt$ (1/s); `0` = no eccentricity evolution.
 
-#### `--model analytic --sampler mcmc`
+#### `--model analytic --sampler mcmc` (default)
 Fit the fast closed-form nodal + apsidal eruption-timing model directly in time space with `emcee`. The recurrence, precession periods, and phases are sampled directly, and the integer cycle number of each eruption is fixed by phase connection. The fit **self-seeds** (period scan → multi-start MAP → Laplace-covariance walker ball), so no initial guess is required.
 
 **Usage:**
 ```bash
-qpe-fit --model analytic --sampler mcmc --priors priors_analytic.json
+qpe-fit --priors priors_analytic.json    # analytic + mcmc is the default
 ```
 
 **Key arguments:** `--timings`, `--errors`, `--windows`, `--priors`, `--output` (default `analytic_fit`), `--nwalkers` (64), `--nsteps` (20000), `--burnin-frac` (0.5), `--thin` (10), `--sys-err` (fixed systematic error [s]; ignored if `log_fsys` is sampled), `--scan-pts` / `--n-nod-scan` / `--map-starts` (auto-seed controls), `--init` (optional JSON initial guess).
@@ -171,17 +171,17 @@ cat > priors.json << EOF
 }
 EOF
 
-# Step 6: Run nested sampling inference (with GPU)
-qpe-fit --gpu
+# Step 6: Run inference on the geodesic model with nested sampling (with GPU)
+qpe-fit --model geodesic --gpu
 
 # Results will be in the output/ directory
 ```
 Of course, if you have _real_ QPE timing data you want to fit, you can skip Steps 1-4.
 From here, you can follow the (excellent and informative) [UltraNest tutorials](https://johannesbuchner.github.io/UltraNest/using-ultranest.html) to interpret the results!
 
-For the fast **analytic** model, point it at the same `timings.txt`/`errors.txt`/`windows.txt` with an analytic priors file and let it self-seed:
+The fast **analytic** model is the **default**, so to fit the same `timings.txt`/`errors.txt`/`windows.txt` you just need an analytic priors file — it self-seeds, no initial guess required:
 ```bash
-qpe-fit --model analytic --sampler mcmc --priors priors_analytic.json
+qpe-fit --priors priors_analytic.json
 ```
 
 ## Citation
