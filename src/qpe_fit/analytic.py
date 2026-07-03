@@ -74,6 +74,24 @@ def oc_of_n(n, P, e, N_aps, omega0, beta, incl, N_nod, psi0):
     return oc, chi
 
 
+def oc_vectorized(P, e, N_aps, omega0, beta, incl, N_nod, psi0, n, grid, cols):
+    """Vectorised non-linear O-C [s] for a STACK of parameter vectors (emcee walkers or nested-sampling
+    live points) at FIXED cycle numbers -- the shared forward model of both samplers.
+
+    Every parameter argument is an ``(nw, 1)`` column; ``beta``/``incl`` in radians.  ``n`` (nobs,) are
+    the fixed integer cycles; ``grid`` is the contiguous integer grid spanning them and
+    ``cols = rint(n) - grid[0]`` indexes the observed cycles out of it.  chi_n is unwrapped along
+    ``grid`` (constant across the stack, since the cycles are fixed) so the circulation regime
+    (sin beta > sin i) stays winding-safe (note S3).  Returns ``oc`` of shape ``(nw, nobs)`` with
+    ``t_n = t0 + n P + oc``; this is the batched form of :func:`oc_of_n`.
+    """
+    psi_g = psi0 - TWO_PI * grid[None, :] / N_nod
+    chi = np.unwrap(np.arctan2(np.sin(beta) * np.cos(psi_g),
+                               np.cos(beta) * np.sin(incl) + np.sin(beta) * np.cos(incl) * np.sin(psi_g)),
+                    axis=1)[:, cols]
+    return -(P / TWO_PI) * chi - (e * P / np.pi) * np.sin(omega0 + TWO_PI * n[None, :] / N_aps + chi)
+
+
 def assign_cycles(t_obs, theta, niter=10):
     """Phase-connect: assign an integer cycle number to each observed eruption time.
 
