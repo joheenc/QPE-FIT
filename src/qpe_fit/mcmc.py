@@ -96,7 +96,7 @@ def main(argv=None):
     ap.add_argument("--timings", default="timings.txt", help="QPE eruption times, one per line [s]")
     ap.add_argument("--errors", default="errors.txt", help="timing errors, one per line [s]")
     ap.add_argument("--windows", default="windows.txt", help="observation windows (start stop per line) [s]; plot only")
-    ap.add_argument("--priors", default="priors_analytic.json", help="prior bounds/types (JSON)")
+    ap.add_argument("--priors", default="priors.json", help="prior bounds/types (JSON)")
     ap.add_argument("--init", default=None, help="initial-guess parameters (JSON); optional (blind auto-seed otherwise)")
     ap.add_argument("--output", default="analytic_fit", help="output directory")
     ap.add_argument("--nwalkers", type=int, default=64)

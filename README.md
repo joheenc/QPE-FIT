@@ -58,8 +58,8 @@ Fit QPE eruption times with the analytic timing model, choosing the sampler with
 
 **Usage:**
 ```bash
-qpe-fit --priors priors_analytic.json                 # emcee (default)
-qpe-fit --sampler ns --priors priors_analytic.json    # nested sampling + evidence log Z
+qpe-fit --priors priors.json                 # emcee (default)
+qpe-fit --sampler ns --priors priors.json    # nested sampling + evidence log Z
 ```
 
 **Key arguments (both samplers):** `--timings`, `--errors`, `--windows`, `--priors`, `--output`, `--init` (optional JSON initial guess), `--sys-err` (fixed systematic error [s]; ignored if `log_fsys` is sampled), and the auto-seed controls `--scan-pts` / `--n-nod-scan` / `--map-starts`.
@@ -106,9 +106,9 @@ qpe-gen --params params.json --windows windows.txt --output-timings timings.txt
 # Step 4: Create mock timing uncertainties (100s errors)
 awk '{print 100}' timings.txt > errors.txt
 
-# Step 5: Create the analytic priors file (priors_analytic.json).  Set the P bounds to bracket the
+# Step 5: Create the analytic priors file (priors.json).  Set the P bounds to bracket the
 #         recurrence of your data (the fit's period scan searches within them).
-cat > priors_analytic.json << EOF
+cat > priors.json << EOF
 {
     "t0":     {"bounds": [-20000.0, 40000.0], "wrapped": false},
     "P":      {"bounds": [10000.0, 60000.0], "wrapped": false},
@@ -125,8 +125,8 @@ cat > priors_analytic.json << EOF
 EOF
 
 # Step 6: Fit — emcee (default) or nested sampling
-qpe-fit --priors priors_analytic.json                 # emcee            -> analytic_fit/
-qpe-fit --sampler ns --priors priors_analytic.json    # nested sampling  -> ns_fit/  (+ evidence log Z)
+qpe-fit --priors priors.json                 # emcee            -> analytic_fit/
+qpe-fit --sampler ns --priors priors.json    # nested sampling  -> ns_fit/  (+ evidence log Z)
 ```
 Of course, if you have _real_ QPE timing data you want to fit, you can skip Steps 1-4.
 
