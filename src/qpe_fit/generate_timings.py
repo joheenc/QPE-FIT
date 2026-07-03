@@ -4,14 +4,13 @@ import json
 import kerrgeopy as kg
 from . import trajectory as pn
 
-# Generator model:
-#   Non-evolving orbit (adot = edot = 0, the default) -> EXACT Kerr geodesic
-#     (kerrgeopy.StableOrbit), evaluated on the Mino-time grid of pn.trajectory.
-#   Evolving orbit (adot/edot != 0) -> adiabatic PN trajectory (the same model
-#     used in the likelihood): a StableOrbit has fixed constants of motion and
-#     cannot represent a secularly drifting orbit.
-# So injected data is the exact geodesic truth whenever the orbit is fixed, and
-# falls back to PN only when secular evolution is switched on.  --pn forces PN.
+# Generator model (chosen with --trajectory, default 'exact'):
+#   'exact' -> EXACT Kerr geodesic (kerrgeopy.StableOrbit), evaluated on the
+#              Mino-time grid of pn.trajectory.  Requires a NON-evolving orbit: a
+#              StableOrbit has fixed constants of motion and cannot represent a
+#              secularly drifting orbit, so 'exact' with adot/edot != 0 is an error.
+#   'pn'    -> adiabatic post-Newtonian trajectory (pn.trajectory), the same model
+#              used in the fit; the only option for an evolving orbit (adot/edot != 0).
 
 T_G_FACTOR = 4.926580927874239e-06  # seconds per M, for log10(M/Msun) = 0
 
@@ -23,9 +22,11 @@ def main():
     parser.add_argument('--output-timings', required=True)
     parser.add_argument('--one-per-orbit', action='store_true', help='Only one QPE per orbit (not two).')
     parser.add_argument('--dt', type=float, default=10.0)
-    parser.add_argument('--pn', action='store_true',
-                        help='Force the adiabatic PN trajectory even for a non-evolving orbit '
-                             '(default: exact Kerr geodesic when adot = edot = 0).')
+    parser.add_argument('--trajectory', choices=['exact', 'pn'], default='exact',
+                        help="Orbit model for the mock timings: 'exact' = exact Kerr geodesic "
+                             "(kerrgeopy; requires a non-evolving orbit), 'pn' = adiabatic "
+                             "post-Newtonian trajectory (supports secular adot/edot evolution). "
+                             "Default: exact.")
     args = parser.parse_args()
 
     with open(args.params) as f:
@@ -58,9 +59,13 @@ def main():
     )
 
     evolving = bool(np.any(p['adot'] != 0.0)) or bool(np.any(p['edot'] != 0.0))
-    if not evolving and not args.pn:
-        # Replace the PN orbit with the EXACT Kerr geodesic, evaluated at the PN
-        # Mino-time grid `lambd`.  Phase convention QPE-FIT -> kerrgeopy:
+    if args.trajectory == 'exact' and evolving:
+        raise SystemExit(
+            "--trajectory exact cannot represent a secularly evolving orbit (adot/edot != 0): a Kerr "
+            "StableOrbit has fixed constants of motion. Use --trajectory pn for evolving orbits.")
+    if args.trajectory == 'exact':
+        # Replace the PN orbit with the EXACT Kerr geodesic, evaluated at the PN Mino-time
+        # grid `lambd` (the orbit is non-evolving here).  Phase convention QPE-FIT -> kerrgeopy:
         #   (q_t, q_r, q_theta, q_phi) = (0, pi + phi_r0, -pi/2 + phi_theta0, phi_phi0).
         t, r, x, y, z = (a.copy() for a in (t, r, x, y, z))
         for i in range(n_sets):

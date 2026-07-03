@@ -1,12 +1,7 @@
 import numpy as np
 
-xp = np
-USE_GPU = False
 
-def to_numpy(arr):
-    return arr.get() if USE_GPU else arr
-
-def _alpha(e, v, q, Y):
+def alpha(e, v, q, Y):
 	alpha_0 = 1 + e**2 * (1/2 - 1/2 * v**2 + q * Y * v**3 + (-3 + (1/2 - Y**2) * q**2) * v**4 \
 		+ 10 * q * Y * v**5 + (-18 + (11/2 - 18 * Y**2) * q**2) * v**6) \
 		+ e**4 * (3/8 - 3/8 * v**2 + 3/4 * q * Y * v**3 + (-33/16 + (5/16 - 11/16 * Y**2) * q**2) * v**4 \
@@ -48,10 +43,10 @@ def beta(e, v, q, Y, nparams):
 		+ e**2 * ((-1/16 + 9/16 * Y**2) * q**2 * v**4 + (-9/4 * Y**2 + 1/4) * q**2 * v**6)
 
 	beta_3 = (1 - Y**2) / 16 * q**2 * v**4 - (1-Y**2) / 4 * q**2 * v**6 + e**2 * (-(1 - Y**2) / 16 * q**2 * v**4 + (1 - Y**2) / 4 * q**2 * v**6)
-	_z = xp.zeros_like(beta_1)
+	_z = np.zeros_like(beta_1)
 	return _z, beta_1, _z, beta_3
 
-def _v_p_t(e, v, q, Y):
+def v_p_t(e, v, q, Y):
 	v_p_t1_r = e*(2 + 4*v**2 - 6*Y*q*v**3 + (17 + (4*Y**2 - 1)*q**2) * v**4 - 54*Y*q*v**5 \
 		+ (88 + (84*Y**2 - 20)*q**2)*v**6) \
 		+ e**3 * (3 + 3*v**2 - 4*Y*q*v**3 + (77/8 + (21/8*Y**2 - 5/8)*q**2) * v**4 - 57/2*Y*q*v**5 \
@@ -85,9 +80,9 @@ def _v_p_t(e, v, q, Y):
 
 def t_theta_p(e, v, q, Y, nparams):
 	t2_theta_p = (Y**2-1)/4 * q**2*v**3 - (Y**2-1)/2 * q**2*v**5 + Y*(Y**2-1)/4 * (3+e**2)*q**3*v**6
-	return xp.zeros_like(t2_theta_p), t2_theta_p
+	return np.zeros_like(t2_theta_p), t2_theta_p
 
-def _phi_r(e, v, q, Y):
+def phi_r(e, v, q, Y):
 	phi1_r = e*(-2*q*v**3 + 2*Y*q**2*v**4 - 10*q*v**5 + 18*Y*q**2*v**6)
 
 	phi2_r = e**2 * (-1/4 *Y*q**2*v**4 + 1/2*q*v**5 - 3/4*Y*q**2*v**6)
@@ -103,7 +98,7 @@ def X_R(e, v, q, Y, nparams):
 	X4_R = ((Y+1)*(Y-1)**2 / 32 * q**2*v**4 - (Y+1)*(Y-1)**2 / 8 * q**2*v**6) \
 		+ e**2 * (-(Y+1)*(Y-1)**2 / 32 * q**2*v**4 + (Y+1)*(Y-1)**2 / 8 * q**2*v**6)
 
-	return X0_R, xp.zeros_like(X0_R), X2_R, xp.zeros_like(X0_R), X4_R
+	return X0_R, np.zeros_like(X0_R), X2_R, np.zeros_like(X0_R), X4_R
 
 def X_J(e, v, q, Y, nparams):
 	X2_J = ((Y-1)/2 - (5*Y+1)*(Y**2-1)/16 * q**2*v**4 + (5*Y+1)*(Y**2-1) / 4 * q**2*v**6) \
@@ -111,10 +106,10 @@ def X_J(e, v, q, Y, nparams):
 
 	X4_J = (-(Y+1)*(Y-1)**2 / 32 * q**2*v**4 + (Y+1)*(Y-1)**2 / 8 * q**2*v**6) \
 		+ e**2 * ((Y+1)*(Y-1)**2 / 32 * q**2*v**4 - (Y+1)*(Y-1)**2 / 8 * q**2*v**6)
-	_z = xp.zeros_like(X2_J)
+	_z = np.zeros_like(X2_J)
 	return _z, _z, X2_J, _z, X4_J
 
-def _Omegas(p, e, v, q, Y):
+def Omegas(p, e, v, q, Y):
 	Omega_t = p**2*(1 + 3/2*e**2 + 15/8*e**4 + 35/16*e**6 + (3/2 - 1/4*e**2 - 15/16*e**4 - 45/32*e**6)*v**2 \
 		+ (2*Y*q*e**2 + 3*Y*q*e**4 + 15/4*Y*q*e**6)*v**3 \
 		+ (27/8 - 1/2*Y**2*q**2 + 1/2*q**2 + (-99/16 + q**2 - 2*Y**2*q**2)*e**2 \
@@ -144,27 +139,9 @@ def _Omegas(p, e, v, q, Y):
 
 	return Omega_t, Omega_r, Omega_theta, Omega_phi
 
-def _cartesian(r, cos_theta, phi):
+def cartesian(r, cos_theta, phi):
     sin_theta = (1-cos_theta**2)**(1/2)
-    return r * sin_theta * xp.cos(phi), r * sin_theta * xp.sin(phi), r * cos_theta
-
-alpha = _alpha
-v_p_t = _v_p_t
-phi_r = _phi_r
-Omegas = _Omegas
-cartesian = _cartesian
-
-def set_backend(gpu=False):
-    global xp, USE_GPU, alpha, v_p_t, phi_r, Omegas, cartesian
-    if gpu:
-        import cupy
-        xp = cupy
-        USE_GPU = True
-        alpha = cupy.fuse(_alpha)
-        v_p_t = cupy.fuse(_v_p_t)
-        phi_r = cupy.fuse(_phi_r)
-        Omegas = cupy.fuse(_Omegas)
-        cartesian = cupy.fuse(_cartesian)
+    return r * sin_theta * np.cos(phi), r * sin_theta * np.sin(phi), r * cos_theta
 
 
 def _cumtrapz_time(y, x):
@@ -172,12 +149,11 @@ def _cumtrapz_time(y, x):
 
     ``y`` and ``x`` both have shape ``(nset, ntime)``.  Returns an array of the
     same shape whose first column is zero (integral measured from the first
-    sample).  Implemented with ``cumsum`` so it behaves identically on the NumPy
-    and CuPy backends.
+    sample).  Implemented with ``cumsum``.
     """
     seg = 0.5 * (y[:, 1:] + y[:, :-1]) * (x[:, 1:] - x[:, :-1])
-    out = xp.zeros_like(y)
-    out[:, 1:] = xp.cumsum(seg, axis=1)
+    out = np.zeros_like(y)
+    out[:, 1:] = np.cumsum(seg, axis=1)
     return out
 
 
@@ -204,22 +180,22 @@ def trajectory(windows, logMbh, sma, ecc, incl, spin, phi_r0, phi_theta0, phi_ph
     self-consistently as the orbit evolves -- unlike a timing-level
     period-derivative remap, which leaves the precession frequencies frozen.
     """
-    sma = xp.asarray(sma)
-    ecc = xp.asarray(ecc)
-    logMbh = xp.asarray(logMbh)
-    q = xp.asarray(spin)[:, None]
-    Y = xp.cos(xp.radians(xp.asarray(incl)))[:, None]
-    phi_r0 = xp.asarray(phi_r0)[:, None]
-    phi_theta0 = xp.asarray(phi_theta0)[:, None]
-    phi_phi0 = xp.asarray(phi_phi0)
+    sma = np.asarray(sma)
+    ecc = np.asarray(ecc)
+    logMbh = np.asarray(logMbh)
+    q = np.asarray(spin)[:, None]
+    Y = np.cos(np.radians(np.asarray(incl)))[:, None]
+    phi_r0 = np.asarray(phi_r0)[:, None]
+    phi_theta0 = np.asarray(phi_theta0)[:, None]
+    phi_phi0 = np.asarray(phi_phi0)
     nparams = sma.shape[0]
 
-    adot = xp.atleast_1d(xp.asarray(adot, dtype=sma.dtype))
-    edot = xp.atleast_1d(xp.asarray(edot, dtype=sma.dtype))
+    adot = np.atleast_1d(np.asarray(adot, dtype=sma.dtype))
+    edot = np.atleast_1d(np.asarray(edot, dtype=sma.dtype))
     if adot.shape[0] == 1 and nparams != 1:
-        adot = xp.full(nparams, adot[0])
+        adot = np.full(nparams, adot[0])
     if edot.shape[0] == 1 and nparams != 1:
-        edot = xp.full(nparams, edot[0])
+        edot = np.full(nparams, edot[0])
 
     M = 4.926580927874239e-06 * 10**logMbh                       # seconds per M  (nset,)
 
@@ -241,13 +217,10 @@ def trajectory(windows, logMbh, sma, ecc, incl, spin, phi_r0, phi_theta0, phi_ph
     # nothing -- so it is skipped and the grid (and cost) are bit-identical to the
     # original fixed-geodesic model.  The sub-sampling is paid for only when
     # secular evolution is actually being explored.
-    secular = bool(xp.any(adot != 0)) or bool(xp.any(edot != 0))
+    secular = bool(np.any(adot != 0)) or bool(np.any(edot != 0))
     if secular:
         N_GAP = 256                                             # sub-samples per gap
-        # Build the gap-augmented grid in NumPy (cheap; nwin is small) and then move
-        # it to the active backend.  ``windows`` is always a NumPy array, and this
-        # avoids backend-specific behaviour of linspace / boolean masking with 0-d
-        # device-array endpoints on the GPU path.
+        # Build the gap-augmented grid (cheap; nwin is small).
         grid_parts, mask_parts = [], []
         prev_stop = None
         for start, stop in windows:
@@ -259,16 +232,16 @@ def trajectory(windows, logMbh, sma, ecc, incl, spin, phi_r0, phi_theta0, phi_ph
             grid_parts.append(wg)
             mask_parts.append(np.ones(wg.shape[0], dtype=bool))
             prev_stop = wg[-1]
-        t_sec = xp.asarray(np.concatenate(grid_parts))
-        real_mask = xp.asarray(np.concatenate(mask_parts))
+        t_sec = np.asarray(np.concatenate(grid_parts))
+        real_mask = np.asarray(np.concatenate(mask_parts))
     else:
-        t_sec = xp.concatenate([xp.arange(start, stop, dt) for start, stop in windows])
+        t_sec = np.concatenate([np.arange(start, stop, dt) for start, stop in windows])
         real_mask = None                                        # no gap-fill to drop
     t_g = t_sec[None, :] / M[:, None]                            # geometric coord time (nset, ntime)
 
     # --- agnostic secular evolution of the orbital elements (linear in observer time) ---
-    e = xp.clip(ecc[:, None] + edot[:, None] * t_sec[None, :], 1e-6, 0.999)
-    a = xp.clip(sma[:, None] + adot[:, None] * t_sec[None, :], 1e-3, None)
+    e = np.clip(ecc[:, None] + edot[:, None] * t_sec[None, :], 1e-6, 0.999)
+    a = np.clip(sma[:, None] + adot[:, None] * t_sec[None, :], 1e-3, None)
     p = a * (1 - e**2)
     v = (1 / p)**(1/2)
 
@@ -283,45 +256,45 @@ def trajectory(windows, logMbh, sma, ecc, incl, spin, phi_r0, phi_theta0, phi_ph
     lambd = _cumtrapz_time(1.0 / Omega_t, t_g)                   # Mino time (returned for reference)
 
     # --- coordinate time: secular part is t_g, plus the oscillatory r/theta corrections ---
-    n_r = xp.arange(1, 7, dtype=xp.float32).reshape(1, 6, 1)
-    sin_r_terms = xp.sin(n_r * Psi_r[:, None, :])
-    amp_vpt = (p / v)[:, None, :] * xp.stack(v_p_t(e, v, q, Y), axis=1)
-    summation_r = xp.einsum('ijk,ijk->ik', amp_vpt, sin_r_terms)
-    n_theta = xp.arange(1, 3).reshape(1, 2, 1)
-    sin_theta_terms = xp.sin(n_theta * Psi_theta[:, None, :])
-    amp_ttheta = p[:, None, :] * xp.stack(t_theta_p(e, v, q, Y, nparams), axis=1)
-    summation_theta = xp.einsum('ijk,ijk->ik', amp_ttheta, sin_theta_terms)
+    n_r = np.arange(1, 7, dtype=np.float32).reshape(1, 6, 1)
+    sin_r_terms = np.sin(n_r * Psi_r[:, None, :])
+    amp_vpt = (p / v)[:, None, :] * np.stack(v_p_t(e, v, q, Y), axis=1)
+    summation_r = np.einsum('ijk,ijk->ik', amp_vpt, sin_r_terms)
+    n_theta = np.arange(1, 3).reshape(1, 2, 1)
+    sin_theta_terms = np.sin(n_theta * Psi_theta[:, None, :])
+    amp_ttheta = p[:, None, :] * np.stack(t_theta_p(e, v, q, Y, nparams), axis=1)
+    summation_theta = np.einsum('ijk,ijk->ik', amp_ttheta, sin_theta_terms)
     t = t_g + summation_r + summation_theta
     t = t - t[:, 0][:, None]
 
     # --- radial coordinate r(t) ---
-    n_r = xp.arange(7, dtype=xp.float32).reshape(1, 7, 1)
-    cos_terms = xp.cos(n_r * Psi_r[:, None, :])
-    summation = xp.einsum('ijk,ijk->ik', xp.stack(alpha(e, v, q, Y), axis=1), cos_terms)
+    n_r = np.arange(7, dtype=np.float32).reshape(1, 7, 1)
+    cos_terms = np.cos(n_r * Psi_r[:, None, :])
+    summation = np.einsum('ijk,ijk->ik', np.stack(alpha(e, v, q, Y), axis=1), cos_terms)
     r = p * summation
 
     # --- polar coordinate cos(theta)(t) ---
-    n_theta = xp.arange(4).reshape(1, 4, 1)
-    sin_terms = xp.sin(n_theta * Psi_theta[:, None, :])
-    summation = xp.einsum('ijk,ijk->ik', xp.stack(beta(e, v, q, Y, nparams), axis=1), sin_terms)
-    cos_theta = xp.sqrt(1 - Y**2) * summation
+    n_theta = np.arange(4).reshape(1, 4, 1)
+    sin_terms = np.sin(n_theta * Psi_theta[:, None, :])
+    summation = np.einsum('ijk,ijk->ik', np.stack(beta(e, v, q, Y, nparams), axis=1), sin_terms)
+    cos_theta = np.sqrt(1 - Y**2) * summation
 
     # --- azimuthal coordinate phi(t) ---
-    n_r = xp.arange(1, 3).reshape(1, 2, 1)
-    n_theta = xp.arange(5).reshape(1, 5, 1)
-    sin_r_terms2 = xp.sin(n_r * Psi_r[:, None, :])
-    summation_r3 = xp.einsum('ijk,ijk->ik', xp.stack(phi_r(e, v, q, Y), axis=1), sin_r_terms2)
-    sin_theta_terms2 = xp.sin(n_theta * Psi_theta[:, None, :])
-    cos_theta_terms2 = xp.cos(n_theta * Psi_theta[:, None, :])
-    XR_stack = xp.stack(X_R(e, v, q, Y, nparams), axis=1)
-    XJ_stack = xp.stack(X_J(e, v, q, Y, nparams), axis=1)
-    summation_theta3 = p * (xp.einsum('ijk,ijk->ik', XR_stack, cos_theta_terms2) + xp.einsum('ijk,ijk->ik', 1j * XJ_stack, sin_theta_terms2))
-    phi = Psi_phi + summation_r3 + xp.angle(summation_theta3) + phi_phi0[:, None]
+    n_r = np.arange(1, 3).reshape(1, 2, 1)
+    n_theta = np.arange(5).reshape(1, 5, 1)
+    sin_r_terms2 = np.sin(n_r * Psi_r[:, None, :])
+    summation_r3 = np.einsum('ijk,ijk->ik', np.stack(phi_r(e, v, q, Y), axis=1), sin_r_terms2)
+    sin_theta_terms2 = np.sin(n_theta * Psi_theta[:, None, :])
+    cos_theta_terms2 = np.cos(n_theta * Psi_theta[:, None, :])
+    XR_stack = np.stack(X_R(e, v, q, Y, nparams), axis=1)
+    XJ_stack = np.stack(X_J(e, v, q, Y, nparams), axis=1)
+    summation_theta3 = p * (np.einsum('ijk,ijk->ik', XR_stack, cos_theta_terms2) + np.einsum('ijk,ijk->ik', 1j * XJ_stack, sin_theta_terms2))
+    phi = Psi_phi + summation_r3 + np.angle(summation_theta3) + phi_phi0[:, None]
 
     # Orbital period evaluated at t = 0: a fixed reference for the disk precession
     # period (P_d = P_d_frac * P_orb), independent of the orbiter's later drift.
     # (Column 0 is window 0's first sample -- always a real point, never gap-fill.)
-    P_orb = 2*xp.pi / Omega_phi[:, 0] * Omega_t[:, 0] * M
+    P_orb = 2*np.pi / Omega_phi[:, 0] * Omega_t[:, 0] * M
 
     # Drop the inter-window gap sub-samples (if any): the crossing search only
     # uses the real observation-window samples; the gap samples existed solely to
@@ -343,7 +316,7 @@ def trajectory(windows, logMbh, sma, ecc, incl, spin, phi_r0, phi_theta0, phi_ph
 # is supplied.  The value listed here is the *disabling* default: passing it
 # (or simply omitting the parameter) reproduces the simpler model exactly, so a
 # parameter absent from priors.json (sampling) or params.json (injection) is
-# just not explored.  ns.py and generate_timings.py both read this registry.
+# just not explored.  generate_timings.py reads this registry.
 #   theta_d  disk inclination  [deg]   -> 0    : disk in the equatorial plane
 #   P_d      precession period [Porb]  -> inf  : non-precessing disk
 #   phi_d    disk azimuthal phase [rad]-> 0
@@ -358,14 +331,6 @@ OPTIONAL_DEFAULTS = {
     'adot': 0.0,
     'edot': 0.0,
 }
-
-
-def _as_param_array(x, n, dtype):
-    """Broadcast a scalar / length-1 / length-n value to a ``(n,)`` backend array."""
-    x = xp.atleast_1d(xp.asarray(x, dtype=dtype))
-    if x.shape[0] == 1 and n != 1:
-        x = xp.full(n, x[0], dtype=dtype)
-    return x
 
 
 def disk_normal(t_sec, r, theta_d, P_d_sec, phi_d, r_warp):
@@ -402,71 +367,11 @@ def disk_normal(t_sec, r, theta_d, P_d_sec, phi_d, r_warp):
         caps theta_d at 80 deg).
     """
     # maximum() guards the rare r<0 from the truncated PN series (only reachable
-    # for pathological sampled orbits) and is backend-safe on numpy and cupy;
+    # for pathological sampled orbits);
     # r_warp=0 still yields gamma_w=0 exactly.
-    gamma_w = 2.0 * xp.sqrt(xp.maximum(r_warp[:, None] / r, 0.0))
-    azimuth = gamma_w + 2.0 * xp.pi * t_sec / P_d_sec[:, None] + phi_d[:, None]
-    sin_beta = xp.sin(theta_d[:, None]) * xp.exp(-gamma_w)
-    cos_beta = xp.sqrt(1.0 - sin_beta**2)
-    return sin_beta * xp.cos(azimuth), sin_beta * xp.sin(azimuth), cos_beta
+    gamma_w = 2.0 * np.sqrt(np.maximum(r_warp[:, None] / r, 0.0))
+    azimuth = gamma_w + 2.0 * np.pi * t_sec / P_d_sec[:, None] + phi_d[:, None]
+    sin_beta = np.sin(theta_d[:, None]) * np.exp(-gamma_w)
+    cos_beta = np.sqrt(1.0 - sin_beta**2)
+    return sin_beta * np.cos(azimuth), sin_beta * np.sin(azimuth), cos_beta
 
-
-def residuals(timings, windows, errs, sma, e, incl, phi_r0, phi_theta0, phi_phi0,
-              a, logMbh, theta_obs, dt, one_per_orbit,
-              theta_d=0.0, P_d=float('inf'), phi_d=0.0, r_warp=0.0, adot=0.0, edot=0.0):
-    """QPE-timing chi-square residuals.
-
-    The orbit (``sma, e, incl, a, logMbh`` + initial phases, with optional
-    ``adot``/``edot`` secular evolution) is always modelled.  The disk geometry
-    is optional: ``theta_d``, ``P_d``, ``phi_d`` and ``r_warp`` each default to a
-    value that switches the corresponding effect off (see ``OPTIONAL_DEFAULTS``),
-    so an aligned / static / flat disk is obtained simply by not supplying them.
-    """
-    sma = xp.asarray(sma)
-    nparams = sma.shape[0]
-    dtype = sma.dtype
-    t, r, (x, y, z), _, P_orb = trajectory(windows, logMbh, sma, e, incl, a, phi_r0, phi_theta0, phi_phi0, dt, adot=adot, edot=edot)
-    # Optional disk parameters: broadcast to (nparams,) and convert to physical
-    # units.  Their defaults (OPTIONAL_DEFAULTS) leave the disk aligned, static
-    # and flat, recovering the original residuals exactly.
-    theta_d = xp.radians(_as_param_array(theta_d, nparams, dtype))
-    P_d = _as_param_array(P_d, nparams, dtype) * P_orb
-    phi_d = _as_param_array(phi_d, nparams, dtype)
-    r_warp = _as_param_array(r_warp, nparams, dtype)
-    t_g = 4.926580927874239e-06 * 10**xp.asarray(logMbh)
-    t = t * t_g[:, None]
-    theta_obs = xp.asarray(theta_obs)
-    n_obs = xp.column_stack((xp.sin(theta_obs), xp.zeros_like(theta_obs), xp.cos(theta_obs)))
-    n_crs_x, n_crs_y, n_crs_z = disk_normal(t, r, theta_d, P_d, phi_d, r_warp)
-    D_t = n_crs_x * x + n_crs_y * y + n_crs_z * z
-    if one_per_orbit:
-        crossings_mask = (D_t[:, :-1] < 0) & (D_t[:, 1:] >= 0)
-    else:
-        crossings_mask = (D_t[:, :-1] * D_t[:, 1:]) < 0
-    num_valid = xp.sum(crossings_mask, axis=1)
-    max_num_crossings = int(xp.max(num_valid))
-    t_cross = t[:, :-1] - D_t[:, :-1] * (t[:, 1:] - t[:, :-1]) / (D_t[:, 1:] - D_t[:, :-1])
-    alpha = -D_t[:, :-1] / (D_t[:, 1:] - D_t[:, :-1])
-    x_cross = x[:, :-1] + alpha * (x[:, 1:] - x[:, :-1])
-    y_cross = y[:, :-1] + alpha * (y[:, 1:] - y[:, :-1])
-    z_cross = z[:, :-1] + alpha * (z[:, 1:] - z[:, :-1])
-    r_cross = r[:, :-1] + alpha * (r[:, 1:] - r[:, :-1])
-    r_mag = xp.sqrt(x_cross**2 + y_cross**2 + z_cross**2)
-    r_unit_x, r_unit_y, r_unit_z = x_cross / r_mag, y_cross / r_mag, z_cross / r_mag
-    cos_angle = n_obs[:, 0][:, None] * r_unit_x + n_obs[:, 1][:, None] * r_unit_y + n_obs[:, 2][:, None] * r_unit_z
-    shapiro_delay = -2 * t_g[:, None] * xp.log(r_cross * (1 - cos_angle))
-    geometric_delay = r_cross * cos_angle * t_g[:, None]
-    crossings = xp.where(crossings_mask, t_cross + shapiro_delay + geometric_delay, xp.nan)
-    sorted_indices = xp.argsort(xp.isnan(crossings), axis=1)
-    all_crossings = xp.sort(xp.take_along_axis(crossings, sorted_indices, axis=1)[:, :max_num_crossings], axis=1)
-    resid = xp.zeros_like(sma)
-    for window in windows:
-        crossings_in_window = xp.where((all_crossings >= window[0]) & (all_crossings <= window[1]) & xp.isfinite(all_crossings), all_crossings, xp.inf)
-        idx = (timings >= window[0]) & (timings <= window[1])
-        timings_in_window = timings[idx]
-        errs_in_window = errs[idx]
-        crossings_in_window = xp.pad(crossings_in_window, ((0, 0), (0, max(0, len(timings_in_window) - crossings_in_window.shape[1]))), constant_values=window[1])
-        crossings_in_window = xp.sort(crossings_in_window, axis=1)[:, :len(timings_in_window)]
-        crossings_in_window = xp.where(crossings_in_window == xp.inf, window[1], crossings_in_window)
-        resid += xp.nansum((timings_in_window - crossings_in_window[:, :len(timings_in_window)])**2 / errs_in_window**2, axis=1)
-    return resid

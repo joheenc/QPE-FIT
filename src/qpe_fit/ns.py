@@ -1,218 +1,171 @@
-import numpy as np
+"""UltraNest nested-sampling fit of QPE eruption TIMES with the fast analytic star-disk-collision
+timing model (:mod:`qpe_fit.analytic`, Mummery's note S6).
+
+Invoked via ``qpe-fit --sampler ns`` (see :mod:`qpe_fit.cli`), or ``ns.main()``.  This is the same
+analytic model and likelihood as the default emcee path (``qpe-fit --sampler mcmc``,
+:mod:`qpe_fit.mcmc`); nested sampling additionally returns the Bayesian evidence log Z (useful for
+model comparison, e.g. with/without a fitted systematic).  The likelihood, cycle fixing, and outputs
+are shared through :mod:`qpe_fit.analytic_fit`; only the unit-cube prior transform is specific here.
+
+As in the emcee path, the integer cycle number of each eruption is fixed ONCE by phase connection --
+from an ``--init`` guess, or by the blind data-driven auto-seed (:mod:`qpe_fit.seed`) when none is
+given -- and held fixed so the likelihood is smooth.  The Kerr-bound ``chi`` constraint (if present in
+the priors) enters as a hard likelihood cut (see :func:`qpe_fit.analytic_fit.make_loglike`).
+"""
+import os
 import argparse
-import json
-import ultranest
-import matplotlib.pyplot as plt
-import corner
-from ultranest.popstepsampler import PopulationSimpleSliceSampler, PopulationSliceSampler, PopulationRandomWalkSampler, generate_region_oriented_direction, generate_random_direction, generate_mixture_random_direction, generate_cube_oriented_direction
-from . import trajectory as pn
 
-DIRECTION_FUNCS = {
-    'region': generate_region_oriented_direction,
-    'random': generate_random_direction,
-    'mixture': generate_mixture_random_direction,
-    'cube': generate_cube_oriented_direction,
-}
+import numpy as np
 
-REGION_CLASSES = {
-    'mlfriends': ultranest.mlfriends.MLFriends,
-    'simple': ultranest.mlfriends.SimpleRegion,
-    'ellipsoid': ultranest.mlfriends.RobustEllipsoidRegion,
-}
+from . import analytic, seed, analytic_fit
+from .analytic import to_model_theta
 
-SAMPLERS = {
-    'none': None,
-    'slice': PopulationSimpleSliceSampler,
-    'harm': PopulationSliceSampler,
-    'rwalk': PopulationRandomWalkSampler,
-}
+CORE_PARAMS = analytic_fit.CORE_PARAMS
 
-REQUIRED_MODEL_PARAMS = [
-    'sma', 'e', 'incl', 'phi_r0', 'phi_theta0', 'phi_phi0',
-    'spin', 'logMbh', 'theta_obs',
-]
-# Optional physics.  Present in priors.json -> sampled; absent -> the disabling
-# default in pn.residuals is used and the effect is simply not explored.  The
-# set (and the disabling defaults) are defined in trajectory.OPTIONAL_DEFAULTS:
-#   theta_d (tilt), P_d + phi_d (precession), r_warp (warp), adot/edot (decay).
-OPTIONAL_MODEL_PARAMS = list(pn.OPTIONAL_DEFAULTS.keys())
 
-def load_priors(path):
-    with open(path) as f:
-        return json.load(f)
+def make_prior_transform(priors, names):
+    """Per-parameter unit-cube -> parameter transform for UltraNest.
 
-def make_prior_transform(priors, param_names):
-    """Per-parameter prior transform.
-
-    Each prior entry may set "type":
-      - "uniform"     (default): uniform over [lo, hi].
-      - "log"                  : log-uniform over [lo, hi]  (lo, hi > 0).
-      - "signed_log"           : two-sided log-uniform over +/-[lo, hi], where
-                                 lo, hi are positive magnitudes.  Half the prior
-                                 mass sits on each sign and the magnitude is
-                                 log-uniform.  The cube->value map is monotonic
-                                 (u=0 -> -hi, u->0.5- -> -lo, u=0.5+ -> +lo,
-                                 u=1 -> +hi), so there is no discrete sign jump
-                                 for the sampler to fight -- only a gap of width
-                                 2*lo straddling zero (the smallest resolvable
-                                 magnitude).
-
-                                 Optional "zero_frac" (default 0): reserve a
-                                 central cube slice of this width that maps to
-                                 exactly 0, putting a probability atom of mass
-                                 zero_frac on the "no effect" hypothesis (e.g. the
-                                 no-secular-evolution point adot=0 / edot=0).  The
-                                 two log-uniform wings keep their shape on the
-                                 remaining 1 - zero_frac of the mass, and the map
-                                 stays monotonic non-decreasing, so the static
-                                 hypothesis becomes explicitly samplable.  With
-                                 zero_frac = 0 the transform is unchanged.
-
-                                 NB: for an evolving-vs-static *model* comparison
-                                 the cleaner route is two runs (with / without the
-                                 parameter) compared by evidence Z, which nested
-                                 sampling yields directly; the atom is the
-                                 single-run alternative.
+    Each prior entry may set "type": "uniform" (default) over [lo, hi], or "log" (log-uniform over
+    [lo, hi], lo, hi > 0).  Wrapped (periodic) params use the uniform map; their periodicity is handled
+    by UltraNest's ``wrapped_params``.
     """
-    specs = [(priors[name].get('type', 'uniform'), float(priors[name]['bounds'][0]),
-              float(priors[name]['bounds'][1]), float(priors[name].get('zero_frac', 0.0)))
-             for name in param_names]
+    specs = [(priors[k].get("type", "uniform"), float(priors[k]["bounds"][0]), float(priors[k]["bounds"][1]))
+             for k in names]
 
     def transform(cube):
         cube = np.atleast_2d(cube)
         if cube.shape[1] != len(specs) and cube.shape[0] == len(specs):
             cube = cube.T
         out = np.empty_like(cube)
-        for i, (ptype, lo, hi, zf) in enumerate(specs):
+        for i, (ptype, lo, hi) in enumerate(specs):
             u = cube[:, i]
-            if ptype == 'uniform':
-                out[:, i] = u * (hi - lo) + lo
-            elif ptype == 'log':
+            if ptype == "uniform":
+                out[:, i] = lo + u * (hi - lo)
+            elif ptype == "log":
                 llo, lhi = np.log10(lo), np.log10(hi)
-                out[:, i] = 10.0**(llo + u * (lhi - llo))
-            elif ptype == 'signed_log':
-                llo, lhi = np.log10(lo), np.log10(hi)
-                if zf > 0.0:
-                    lo_u, hi_u = 0.5 - zf / 2.0, 0.5 + zf / 2.0    # central [lo_u, hi_u] -> 0
-                    mag_neg = lhi + (u / lo_u) * (llo - lhi)               # |.|: hi -> lo on [0, lo_u)
-                    mag_pos = llo + ((u - hi_u) / (1.0 - hi_u)) * (lhi - llo)  # |.|: lo -> hi on (hi_u, 1]
-                    val = np.zeros_like(u)                                  # central slice stays 0
-                    val = np.where(u < lo_u, -10.0**mag_neg, val)
-                    val = np.where(u > hi_u, 10.0**mag_pos, val)
-                    out[:, i] = val
-                else:
-                    mag_neg = lhi + (u / 0.5) * (llo - lhi)        # |.|: hi -> lo  on u in [0, 0.5)
-                    mag_pos = llo + ((u - 0.5) / 0.5) * (lhi - llo)    # |.|: lo -> hi  on u in [0.5, 1]
-                    out[:, i] = np.where(u < 0.5, -10.0**mag_neg, 10.0**mag_pos)
+                out[:, i] = 10.0 ** (llo + u * (lhi - llo))
             else:
-                raise ValueError(f"unknown prior type {ptype!r} for parameter {param_names[i]!r}")
+                raise ValueError(f"unknown prior type {ptype!r} for parameter {names[i]!r}")
         return out
+
     return transform
 
-def make_log_likelihood(timings, windows, errs, dt, one_per_orbit, param_names):
-    missing = [name for name in REQUIRED_MODEL_PARAMS if name not in param_names]
-    if missing:
-        raise ValueError(f"Missing required prior(s): {', '.join(missing)}")
-    unknown = [name for name in param_names
-               if name not in REQUIRED_MODEL_PARAMS and name not in OPTIONAL_MODEL_PARAMS]
-    if unknown:
-        raise ValueError(f"Unknown prior parameter(s): {', '.join(unknown)}. "
-                         f"Optional physics params are: {', '.join(OPTIONAL_MODEL_PARAMS)}.")
 
-    def loglike(params):
-        params = np.atleast_2d(params).astype(np.float32)
-        if params.shape[1] != len(param_names) and params.shape[0] == len(param_names):
-            params = params.T
+def _fix_cycles(args, names, priors, t_obs, t_err, chi_bounds):
+    """Fix the integer cycle numbers by phase connection: from ``--init`` if given, else the blind
+    data-driven auto-seed.  Nested sampling explores the parameters through the cube, so only the
+    fixed cycles ``n_fixed`` are needed from the seed (not its covariance)."""
+    if args.init:
+        theta0 = analytic_fit.build_theta0(args.init, names, priors, t_obs)
+        n_fixed = analytic.assign_cycles(t_obs, to_model_theta(theta0[:9]))
+        print(f"fixed cycle numbers (from --init): {n_fixed.astype(int)}")
+    else:
+        core_lo = np.array([priors[k]["bounds"][0] for k in CORE_PARAMS], float)
+        core_hi = np.array([priors[k]["bounds"][1] for k in CORE_PARAMS], float)
+        print(f"auto-seed: period scan ({args.scan_pts} pts) + MAP ({args.n_nod_scan} N_nod nodes "
+              f"x {args.map_starts} starts) to fix cycles...")
+        _, _, _, n_fixed, Pbest = seed.auto_seed(
+            t_obs, t_err, core_lo, core_hi, priors["P"]["bounds"][0], priors["P"]["bounds"][1],
+            scan_pts=args.scan_pts, n_nod_pts=args.n_nod_scan, starts=args.map_starts, seed=args.seed,
+            chi_bounds=chi_bounds)
+        print(f"  P_scan={Pbest:.2f}s  fixed cycle numbers: {n_fixed.astype(int)}")
+    return n_fixed
 
-        # Map by name (independent of JSON key order).  Required params are
-        # passed positionally; optional physics params are forwarded only if the
-        # user put them in priors.json -- anything omitted falls back to the
-        # disabling default in pn.residuals, so that physics is simply not sampled.
-        param_by_name = {name: params[:, i] for i, name in enumerate(param_names)}
-        base_args = [param_by_name[name] for name in REQUIRED_MODEL_PARAMS]
-        opt_kwargs = {name: param_by_name[name] for name in OPTIONAL_MODEL_PARAMS if name in param_by_name}
-        resid = pn.residuals(timings, windows, errs, *base_args, dt, one_per_orbit, **opt_kwargs)
-        ll = -0.5 * pn.to_numpy(resid)
-        return np.where(np.isfinite(ll), ll, -1e30).astype(np.float64)
-    return loglike
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="qpe-fit --model geodesic --sampler ns")
-    parser.add_argument('--output', default='output', help='Sampling output directory')
-    parser.add_argument('--timings', default='timings.txt', help='.txt file containing QPE timings (one per line)')
-    parser.add_argument('--windows', default='windows.txt', help='.txt file containing observation windows (one start-stop pair per line separated by a space)')
-    parser.add_argument('--errors', default='errors.txt', help='.txt file containing QPE timing errors (one per line)')
-    parser.add_argument('--priors', default='priors.json', help='.json file containing sampling priors')
-    parser.add_argument('--dt', type=float, default=10.0, help='Time step size for likelihood evaluations')
-    parser.add_argument('--gpu', action='store_true', help='Use GPU-accelerated likelihood evaluation')
-    parser.add_argument('--stepsampler', choices=SAMPLERS.keys(), default='slice', help='Which step sampler to use. Options are none, slice, harm, rwalk.')
-    parser.add_argument('--direction', choices=DIRECTION_FUNCS.keys(), default='region', help='Which direction function to use for step sampling. Options are region, random, mixture, cube.')
-    parser.add_argument('--region', choices=REGION_CLASSES.keys(), default='simple', help='Which region class to use. Options are mlfriends, simple, ellipsoid.')
-    parser.add_argument('--popsize', type=int, default=256, help='Number of walkers to maintain for step sampling.')
-    parser.add_argument('--nsteps', type=int, default=256, help='Number of steps for step sampling.')
-    parser.add_argument('--nlive', type=int, default=600, help='Minimum number of live points throughout the run')
-    parser.add_argument('--dkl', type=float, default=0.5, help='Target posterior uncertainty (KL divergence b/w bootstrapped integrators, in nats)')
-    parser.add_argument('--frac-remain', type=float, default=0.01, help='Integrate until this fraction of the integral is left in the remainder.')
-    parser.add_argument('--min-ess', type=int, default=400, help='Minimum effective sample size for nested sampling.')
-    parser.add_argument('--one-per-orbit', action='store_true', help='Only one QPE per orbit (not two).')
-    args = parser.parse_args(argv)
+    import ultranest
+    from ultranest.popstepsampler import (
+        PopulationSimpleSliceSampler, PopulationSliceSampler, PopulationRandomWalkSampler,
+        generate_region_oriented_direction, generate_random_direction,
+        generate_mixture_random_direction, generate_cube_oriented_direction)
+    direction_funcs = {'region': generate_region_oriented_direction, 'random': generate_random_direction,
+                       'mixture': generate_mixture_random_direction, 'cube': generate_cube_oriented_direction}
+    region_classes = {'mlfriends': ultranest.mlfriends.MLFriends, 'simple': ultranest.mlfriends.SimpleRegion,
+                      'ellipsoid': ultranest.mlfriends.RobustEllipsoidRegion}
+    samplers = {'none': None, 'slice': PopulationSimpleSliceSampler, 'harm': PopulationSliceSampler,
+                'rwalk': PopulationRandomWalkSampler}
 
-    pn.set_backend(args.gpu)
-    
-    timings = pn.xp.asarray(np.loadtxt(args.timings), dtype=pn.xp.float32)
-    windows = np.loadtxt(args.windows, ndmin=2)
-    errs = pn.xp.asarray(np.loadtxt(args.errors), dtype=pn.xp.float32)
-    priors = load_priors(args.priors)
-    
-    param_names = list(priors.keys())
-    wrapped = [priors[p].get('wrapped', False) for p in param_names]
+    ap = argparse.ArgumentParser(
+        prog="qpe-fit --sampler ns",
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--timings", default="timings.txt", help="QPE eruption times, one per line [s]")
+    ap.add_argument("--errors", default="errors.txt", help="timing errors, one per line [s]")
+    ap.add_argument("--windows", default="windows.txt", help="observation windows (start stop per line) [s]; plot only")
+    ap.add_argument("--priors", default="priors_analytic.json", help="prior bounds/types (JSON)")
+    ap.add_argument("--init", default=None, help="initial-guess parameters (JSON); optional (blind auto-seed otherwise)")
+    ap.add_argument("--output", default="ns_fit", help="sampling output directory (UltraNest log_dir)")
+    ap.add_argument("--sys-err", type=float, default=0.0,
+                    help="fixed systematic error [s] added in quadrature (ignored if log_fsys is in the priors)")
+    ap.add_argument("--scan-pts", type=int, default=8000, help="period-scan grid points (cycle-fixing, used when no --init)")
+    ap.add_argument("--n-nod-scan", type=int, default=12, help="cycle-fixing MAP multi-start nodes over N_nod; 1 = single start")
+    ap.add_argument("--map-starts", type=int, default=3, help="cycle-fixing MAP random restarts per N_nod node")
+    ap.add_argument("--seed", type=int, default=42)
+    # UltraNest controls
+    ap.add_argument("--stepsampler", choices=samplers.keys(), default="slice",
+                    help="step sampler: none, slice, harm, rwalk")
+    ap.add_argument("--direction", choices=direction_funcs.keys(), default="region",
+                    help="step-sampling direction function: region, random, mixture, cube")
+    ap.add_argument("--region", choices=region_classes.keys(), default="simple",
+                    help="region class: mlfriends, simple, ellipsoid")
+    ap.add_argument("--popsize", type=int, default=256, help="step-sampling population size")
+    ap.add_argument("--nsteps", type=int, default=256, help="step-sampling number of steps")
+    ap.add_argument("--nlive", type=int, default=600, help="minimum number of live points")
+    ap.add_argument("--dkl", type=float, default=0.5, help="target posterior uncertainty (KL divergence, nats)")
+    ap.add_argument("--frac-remain", type=float, default=0.01, help="stop when this fraction of the integral remains")
+    ap.add_argument("--min-ess", type=int, default=400, help="minimum effective sample size")
+    args = ap.parse_args(argv)
 
+    os.makedirs(args.output, exist_ok=True)
+    priors, names, chi_bounds, jitter = analytic_fit.load_priors(args.priors)
+    if chi_bounds:
+        print(f"Kerr-bound prior: enforcing {chi_bounds[0]:g} <= spin chi <= {chi_bounds[1]:g} "
+              f"(joint constraint on N_aps, N_nod)")
+    t_obs, t_err, windows = analytic_fit.load_data(args.timings, args.errors, args.windows)
+    baseline = (t_obs[-1] - t_obs[0]) / 86400.0
+    print(f"{len(t_obs)} eruptions, baseline {baseline:.1f} d; "
+          f"systematic: {'fitted (log_fsys)' if jitter else f'{args.sys_err:.0f} s fixed'}")
+
+    n_fixed = _fix_cycles(args, names, priors, t_obs, t_err, chi_bounds)
+
+    base_loglike = analytic_fit.make_loglike(t_obs, t_err, names, n_fixed, args.sys_err, chi_bounds)
+
+    def loglike(params):
+        # UltraNest wants finite log-likelihoods; map the model's -inf (Kerr-bound / non-finite) to a
+        # large negative number, as the geodesic path did.
+        ll = base_loglike(params)
+        return np.where(np.isfinite(ll), ll, -1e30).astype(np.float64)
+
+    transform = make_prior_transform(priors, names)
+    wrapped = [priors[k].get("wrapped", False) for k in names]
+
+    print(f"UltraNest: ndim={len(names)} ({', '.join(names)}), nlive>={args.nlive}")
     sampler = ultranest.ReactiveNestedSampler(
-        param_names,
-        make_log_likelihood(timings, windows, errs, args.dt, args.one_per_orbit, param_names),
-        make_prior_transform(priors, param_names),
-        log_dir=args.output,
-        resume='resume',
-        vectorized=True,
-        wrapped_params=wrapped,
-    )
-    
-    if SAMPLERS[args.stepsampler]:
-        sampler.stepsampler = SAMPLERS[args.stepsampler](
-            popsize=args.popsize,
-            nsteps=args.nsteps,
-            generate_direction=DIRECTION_FUNCS[args.direction]        )
-    
-    sampler.run(
-        dKL=args.dkl,
-        min_num_live_points=args.nlive,
-        frac_remain=args.frac_remain,
-        min_ess=args.min_ess,
-        region_class=REGION_CLASSES[args.region],
-    )
-    
+        names, loglike, transform, log_dir=args.output, resume="resume",
+        vectorized=True, wrapped_params=wrapped)
+    if samplers[args.stepsampler]:
+        sampler.stepsampler = samplers[args.stepsampler](
+            popsize=args.popsize, nsteps=args.nsteps,
+            generate_direction=direction_funcs[args.direction])
+    result = sampler.run(dKL=args.dkl, min_num_live_points=args.nlive, frac_remain=args.frac_remain,
+                         min_ess=args.min_ess, region_class=region_classes[args.region])
     sampler.print_results()
 
-    # For signed_log parameters the posterior spans decades and both signs, so
-    # plot them as sign(x)*log10|x| to keep the corner readable.
-    samples = sampler.results['samples'].copy()
-    labels = list(param_names)
-    for i, name in enumerate(param_names):
-        if priors[name].get('type') == 'signed_log':
-            s = samples[:, i]
-            samples[:, i] = np.sign(s) * np.log10(np.abs(s))
-            labels[i] = f'sign*log10|{name}|'
+    flat = np.asarray(result["samples"])
+    theta_map = np.asarray(result["maximum_likelihood"]["point"], float)
+    logz, logzerr = float(result["logz"]), float(result["logzerr"])
 
-    fig = corner.corner(
-        samples,
-        labels=labels,
-        show_titles=True,
-        title_fmt='.3f',
-        quantiles=[0.16, 0.5, 0.84],
-        bins=50
-    )
-    fig.savefig(f"{args.output}/corner.png", dpi=150, bbox_inches='tight')
-    plt.close(fig)
+    summary = analytic_fit.summarise(flat, theta_map, names, {"logz": logz, "logzerr": logzerr})
+    analytic_fit.save_physical(flat, names, args.output)
+    np.save(os.path.join(args.output, "samples.npy"), flat)
+    import json
+    with open(os.path.join(args.output, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=2)
+    analytic_fit.make_plots(args.output, t_obs, t_err, windows, flat, n_fixed, names, args.sys_err)
+    print(f"\nlog Z = {logz:.2f} +/- {logzerr:.2f}")
+    print(f"wrote {args.output}/: samples.npy, summary.json, physical_summary.json, "
+          f"oc_diagram.png, timing_residuals.png, corner.png, physical_corner.png (+ UltraNest run dirs)")
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     main()
