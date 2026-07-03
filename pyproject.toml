@@ -1,9 +1,11 @@
 [project]
 name = "qpe-fit"
-version = "0.1.11"
+version = "0.2.0"
 dependencies = [
     "numpy==2.3.5",
+    "scipy",
     "ultranest==4.4.0",
+    "emcee==3.1.6",
     "corner==2.2.3",
     "matplotlib==3.10.8",
     "kerrgeopy",
@@ -14,5 +16,5 @@ dependencies = [
 gpu = ["cupy-cuda12x"]
 
 [project.scripts]
-qpe-fit = "qpe_fit.ns:main"
+qpe-fit = "qpe_fit.cli:main"
 qpe-gen = "qpe_fit.generate_timings:main"

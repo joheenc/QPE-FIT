@@ -1,16 +1,17 @@
 import numpy as np
 import argparse
 import json
+import kerrgeopy as kg
 from . import trajectory as pn
 
-# Note on the generator model:
-# The original QPE-FIT generator used a single kerrgeopy.StableOrbit as an
-# independent high-accuracy "truth".  A StableOrbit has fixed constants of
-# motion, so it cannot represent a secularly evolving (adot/edot != 0) orbit.
-# We therefore generate timings from the same adiabatic PN trajectory used in
-# the likelihood, so injected data and the recovery model are self-consistent.
-# An independent kerrgeopy cross-check for the evolving case (stitching together
-# StableOrbits along the a(t), e(t) track) is left as a separate validation.
+# Generator model:
+#   Non-evolving orbit (adot = edot = 0, the default) -> EXACT Kerr geodesic
+#     (kerrgeopy.StableOrbit), evaluated on the Mino-time grid of pn.trajectory.
+#   Evolving orbit (adot/edot != 0) -> adiabatic PN trajectory (the same model
+#     used in the likelihood): a StableOrbit has fixed constants of motion and
+#     cannot represent a secularly drifting orbit.
+# So injected data is the exact geodesic truth whenever the orbit is fixed, and
+# falls back to PN only when secular evolution is switched on.  --pn forces PN.
 
 T_G_FACTOR = 4.926580927874239e-06  # seconds per M, for log10(M/Msun) = 0
 
@@ -22,6 +23,9 @@ def main():
     parser.add_argument('--output-timings', required=True)
     parser.add_argument('--one-per-orbit', action='store_true', help='Only one QPE per orbit (not two).')
     parser.add_argument('--dt', type=float, default=10.0)
+    parser.add_argument('--pn', action='store_true',
+                        help='Force the adiabatic PN trajectory even for a non-evolving orbit '
+                             '(default: exact Kerr geodesic when adot = edot = 0).')
     args = parser.parse_args()
 
     with open(args.params) as f:
@@ -43,7 +47,9 @@ def main():
 
     windows = np.loadtxt(args.windows, ndmin=2)
 
-    t, r, (x, y, z), _, P_orb = pn.trajectory(
+    # PN trajectory: supplies the Mino-time grid (lambd) and reference P_orb, and
+    # is the orbit model itself in the evolving case.
+    t, r, (x, y, z), lambd, P_orb = pn.trajectory(
         windows,
         p['logMbh'], p['sma'], p['e'],
         p['incl'], p['spin'], p['phi_r0'],
@@ -51,12 +57,33 @@ def main():
         adot=p['adot'], edot=p['edot'],
     )
 
+    evolving = bool(np.any(p['adot'] != 0.0)) or bool(np.any(p['edot'] != 0.0))
+    if not evolving and not args.pn:
+        # Replace the PN orbit with the EXACT Kerr geodesic, evaluated at the PN
+        # Mino-time grid `lambd`.  Phase convention QPE-FIT -> kerrgeopy:
+        #   (q_t, q_r, q_theta, q_phi) = (0, pi + phi_r0, -pi/2 + phi_theta0, phi_phi0).
+        t, r, x, y, z = (a.copy() for a in (t, r, x, y, z))
+        for i in range(n_sets):
+            orbit = kg.StableOrbit(float(p['spin'][i]), float(p['sma'][i] * (1 - p['e'][i]**2)),
+                                   float(p['e'][i]), float(np.cos(np.radians(p['incl'][i]))))
+            tf, rf, thf, phf = orbit.trajectory(
+                (0.0, np.pi + float(p['phi_r0'][i]),
+                 -np.pi / 2 + float(p['phi_theta0'][i]), float(p['phi_phi0'][i])))
+            lam = lambd[i]
+            tg, rg, thg, phg = tf(lam), rf(lam), thf(lam), phf(lam)
+            st = np.sin(thg)
+            t[i] = tg - tg[0]                       # geometric coord time, zeroed like pn.trajectory
+            r[i] = rg
+            x[i] = rg * st * np.cos(phg)
+            y[i] = rg * st * np.sin(phg)
+            z[i] = rg * np.cos(thg)
+
     M = T_G_FACTOR * 10**p['logMbh']            # seconds per M  (n_sets,)
     t = t * M[:, None]                          # geometric -> seconds
     P_d = p['P_d'] * P_orb                       # seconds (inf if non-precessing)
 
     # Identical disk geometry to the likelihood (pn.disk_normal); with r_warp=0
-    # this is a flat tilted+precessing disk, matching the original generator.
+    # this is a flat tilted+precessing disk.
     n_crs_x, n_crs_y, n_crs_z = pn.disk_normal(
         t, r, np.radians(p['theta_d']), P_d, p['phi_d'], p['r_warp'])
 

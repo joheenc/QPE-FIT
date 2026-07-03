@@ -136,8 +136,8 @@ def make_log_likelihood(timings, windows, errs, dt, one_per_orbit, param_names):
         return np.where(np.isfinite(ll), ll, -1e30).astype(np.float64)
     return loglike
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="qpe-fit --model geodesic --sampler ns")
     parser.add_argument('--output', default='output', help='Sampling output directory')
     parser.add_argument('--timings', default='timings.txt', help='.txt file containing QPE timings (one per line)')
     parser.add_argument('--windows', default='windows.txt', help='.txt file containing observation windows (one start-stop pair per line separated by a space)')
@@ -155,7 +155,7 @@ def main():
     parser.add_argument('--frac-remain', type=float, default=0.01, help='Integrate until this fraction of the integral is left in the remainder.')
     parser.add_argument('--min-ess', type=int, default=400, help='Minimum effective sample size for nested sampling.')
     parser.add_argument('--one-per-orbit', action='store_true', help='Only one QPE per orbit (not two).')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     pn.set_backend(args.gpu)
     
