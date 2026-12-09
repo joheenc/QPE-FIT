@@ -109,6 +109,13 @@ def main(argv=None):
     ap.add_argument("--map-starts", type=int, default=3, help="auto-seed MAP random restarts per N_nod node")
     ap.add_argument("--sys-err", type=float, default=0.0,
                     help="fixed systematic error [s] added in quadrature (ignored if log_fsys is in the priors)")
+    ap.add_argument("--matching", choices=["fixed", "dynamic"], default="fixed",
+                    help="'fixed' integer cycles (previous behaviour) or 'dynamic' window-local "
+                         "nearest-crossing matching (cycle-count-independent, per-row likelihood)")
+    ap.add_argument("--windows-mode", choices=["plot", "penalty"], default="plot",
+                    help="'penalty': observing-window censoring term (see qpe-fit --sampler ns --help)")
+    ap.add_argument("--pdet", type=float, default=0.9,
+                    help="per-crossing detection probability for --windows-mode penalty")
     ap.add_argument("--seed", type=int, default=42)
     args = ap.parse_args(argv)
 
@@ -116,16 +123,25 @@ def main(argv=None):
     rng = np.random.default_rng(args.seed)
     os.makedirs(args.output, exist_ok=True)
 
-    priors, names, chi_bounds, jitter = analytic_fit.load_priors(args.priors)
+    priors, names, chi_bounds, jitter, warp, se_bounds = analytic_fit.load_priors(args.priors)
     ndim = len(names)
     if chi_bounds:
         print(f"Kerr-bound prior: enforcing {chi_bounds[0]:g} <= spin chi <= {chi_bounds[1]:g} "
-              f"(joint constraint on N_aps, N_nod)")
+              f"(joint weak-field constraint on N_aps, N_nod)")
+    if se_bounds:
+        print(f"EXACT-Kerr spin prior: {se_bounds[0]:g} <= a_star <= {se_bounds[1]:g}")
+    if warp and not args.init:
+        raise SystemExit("warp mode ('theta_warp'/'r_warp' priors) needs --init for the emcee path "
+                         "(the blind auto-seed only knows the flat-tilt model); or use --sampler ns.")
 
     t_obs, t_err, windows = analytic_fit.load_data(args.timings, args.errors, args.windows)
     baseline = (t_obs[-1] - t_obs[0]) / 86400.0
     print(f"{len(t_obs)} eruptions, baseline {baseline:.1f} d; "
-          f"systematic: {'fitted (log_fsys)' if jitter else f'{args.sys_err:.0f} s fixed'}")
+          f"systematic: {'fitted (log_fsys)' if jitter else f'{args.sys_err:.0f} s fixed'}; "
+          f"matching: {args.matching}"
+          + (f"; window censoring pdet={args.pdet:g}" if args.windows_mode == "penalty" else ""))
+    if args.windows_mode == "penalty" and windows is None:
+        raise SystemExit(f"--windows-mode penalty needs a readable windows file ({args.windows})")
     lo = np.array([priors[k]["bounds"][0] for k in names], float)
     hi = np.array([priors[k]["bounds"][1] for k in names], float)
     eps = 1e-9 * (hi - lo)
@@ -135,10 +151,15 @@ def main(argv=None):
 
     if args.init:
         # Hand-supplied guess: fix cycles from it, seed an isotropic-fraction ball around it.
+        # (Phase connection uses the fast flat-tilt model -- for a warp-mode init this treats
+        # theta_warp as the tilt, which over-estimates the O-C amplitude but connects the same
+        # cycles in practice; with --matching dynamic the cycles are not used at all.)
         theta0 = analytic_fit.build_theta0(args.init, names, priors, t_obs)
-        n_fixed = analytic.assign_cycles(t_obs, to_model_theta(theta0[:9]))
+        n_fixed = (np.zeros(len(t_obs)) if args.matching == "dynamic"
+                   else analytic.assign_cycles(t_obs, to_model_theta(theta0[:9])))
         p0 = init_ball(theta0, names, priors, args.nwalkers, args.ball_frac, rng)
-        print(f"fixed cycle numbers (from --init): {n_fixed.astype(int)}")
+        if args.matching != "dynamic":
+            print(f"fixed cycle numbers (from --init): {n_fixed.astype(int)}")
     else:
         # Blind fit: data-driven auto-seed (period scan -> MAP -> Laplace covariance).  Walkers are
         # drawn from N(MAP, cov) so the ensemble starts aligned with the correlated, anisotropic ridge
@@ -167,7 +188,10 @@ def main(argv=None):
         seed_cov = cov9
 
     p0 = np.clip(p0, lo + eps, hi - eps)
-    loglike = analytic_fit.make_loglike(t_obs, t_err, names, n_fixed, args.sys_err, chi_bounds)
+    loglike = analytic_fit.make_loglike(
+        t_obs, t_err, names, n_fixed, args.sys_err, chi_bounds,
+        warp=warp, matching=args.matching, spin_exact_bounds=se_bounds,
+        windows=(windows if args.windows_mode == "penalty" else None), pdet=args.pdet)
     log_prob = make_log_prob(loglike, priors, names)
     # nudge any non-finite starts back toward the seed
     for i in range(args.nwalkers):
@@ -222,8 +246,23 @@ def main(argv=None):
     print(f"retained {flat.shape[0]} samples | acceptance {acc:.3f} | autocorr ~{tau:.0f} steps")
     print(f"half-split max |dmedian|/sigma = {drift.max():.2f} ({names[int(np.argmax(drift))]}) -> {conv}")
 
+    if args.matching == "dynamic":
+        # cycles were never fixed; derive them from the MAP sample for the plots
+        i = {k: names.index(k) for k in names}
+        a_rg = None
+        if warp:
+            from . import kerr
+            a_rg = kerr.physical_from_ratios(theta_map[i["P"]], theta_map[i["N_aps"]],
+                                             theta_map[i["N_nod"]], theta_map[i["e"]],
+                                             theta_map[i["incl"]])[2]
+        _, n_fixed, _ = analytic.matched_resid(
+            t_obs, theta_map[i["t0"]], theta_map[i["P"]], theta_map[i["e"]], theta_map[i["N_aps"]],
+            theta_map[i["omega0"]], np.radians(theta_map[i["theta_warp" if warp else "beta"]]),
+            np.radians(theta_map[i["incl"]]), theta_map[i["N_nod"]], theta_map[i["psi0"]],
+            r_warp=(theta_map[i["r_warp"]] if warp else None), a_rg=a_rg)
+
     summary = analytic_fit.summarise(flat, theta_map, names, {"acceptance": acc, "autocorr_steps": tau})
-    analytic_fit.save_physical(flat, names, args.output)
+    analytic_fit.save_physical(flat, names, args.output, exact=(warp or se_bounds is not None))
     np.save(os.path.join(args.output, "samples.npy"), flat)
     np.save(os.path.join(args.output, "logprob.npy"), logp)
     with open(os.path.join(args.output, "summary.json"), "w") as f:

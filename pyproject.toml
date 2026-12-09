@@ -1,6 +1,6 @@
 [project]
 name = "qpe-fit"
-version = "0.2.1"
+version = "0.3.0"
 readme = "README.md"
 dependencies = [
     "numpy==2.3.5",

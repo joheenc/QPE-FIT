@@ -171,6 +171,97 @@ def analytic_to_geodesic(theta, phi_d=0.0):
             "theta_d": beta, "phi_d": phi_d}
 
 
+# ---------------------------------------------------------------------------
+# Precise forward model (ported from A. Mummery's qpe_timing.model.timing_model)
+# ---------------------------------------------------------------------------
+
+def eruption_times_precise(cycles, t0, P, e, N_aps, omega0, tilt, incl, N_nod, psi0,
+                           r_warp=None, a_rg=None, niter=4):
+    """Predicted eruption times at cycle numbers ``cycles`` -- the PRECISE two-component model.
+
+    Differences from :func:`oc_of_n` (the fast vectorised model), following the qpe_timing
+    reference implementation exactly:
+
+      1. the precession phases are evaluated at the ACTUAL crossing time
+         (tau = n P + OC, by ``niter`` fixed-point iterations), not at the mean time n P --
+         the phase error of the mean-time form is ~2 pi (OC/P)/N_aps and drifts in circulation;
+      2. optional WARP mode: ``tilt`` is the maximum warp tilt theta_warp and the local crossing
+         tilt follows beta(r) = arcsin(sin(theta_warp) exp(-2 sqrt(r_warp/r))) at the instantaneous
+         crossing radius r_c = a (1-e^2) / (1 - e cos(omega+chi)) (requires ``r_warp`` AND ``a_rg``
+         [r_g], the latter from :func:`qpe_fit.kerr.physical_from_ratios`);
+      3. chi is unwrapped on a contiguous integer-cycle grid whenever it may circulate or the
+         requested cycles are non-integer (plot curves), exactly as the reference.
+
+    ``tilt``, ``incl`` in RADIANS here (model-level function).  Angular rates are taken from the
+    sampled super-period ratios: wdot = 2 pi/(N_aps P), Wdot = 2 pi/(N_nod P), which matches the
+    exact-Kerr rates by construction of the (P, N_aps, N_nod) parameterisation.
+    """
+    warp = r_warp is not None
+    if warp and (a_rg is None or not np.isfinite(a_rg)):
+        raise ValueError("warp mode needs a_rg (exact inversion of P, N_aps, N_nod, e, incl)")
+    wdot = TWO_PI / (N_aps * P)
+    Wdot = TWO_PI / (N_nod * P)
+    cycles = np.asarray(cycles, float)
+    tilt_deg = np.degrees(tilt); incl_deg = np.degrees(incl)
+    integer_req = np.all(cycles == np.round(cycles))
+    libration = tilt_deg < incl_deg              # reference convention (see note in LOG)
+    if libration and integer_req:
+        grid = cycles
+        niter = 4 if warp else 2
+    else:
+        lo = int(np.floor(cycles.min())); hi = int(np.ceil(cycles.max()))
+        grid = np.arange(lo, hi + 1, dtype=float)
+    tau = grid * P
+    oc = np.zeros_like(grid)
+    b = np.full_like(grid, tilt)
+    for _ in range(niter):
+        psi = psi0 - Wdot * tau
+        om = omega0 + wdot * tau
+        chi = np.unwrap(np.arctan2(np.sin(b) * np.cos(psi),
+                                   np.cos(b) * np.sin(incl) + np.sin(b) * np.cos(incl) * np.sin(psi)))
+        if warp:                                 # tilt at the instantaneous crossing radius
+            r_c = a_rg * (1.0 - e * e) / (1.0 - e * np.cos(om + chi))
+            b = np.arcsin(np.clip(np.sin(tilt) * np.exp(-2.0 * np.sqrt(r_warp / r_c)), 0.0, 1.0))
+            chi = np.unwrap(np.arctan2(np.sin(b) * np.cos(psi),
+                                       np.cos(b) * np.sin(incl) + np.sin(b) * np.cos(incl) * np.sin(psi)))
+        oc = -(e * P / np.pi) * np.sin(om + chi) - (P / TWO_PI) * chi
+        tau = grid * P + oc
+    oc_req = oc if (grid.size == cycles.size and np.array_equal(grid, cycles)) \
+        else np.interp(cycles, grid, oc)
+    return t0 + cycles * P + oc_req
+
+
+def matched_resid(t_obs, t0, P, e, N_aps, omega0, tilt, incl, N_nod, psi0,
+                  r_warp=None, a_rg=None, max_cycles=500000):
+    """Window-local dynamic matching (qpe_timing reference): generate the model crossing sequence
+    spanning the data and match each OBSERVED eruption to its NEAREST model crossing.
+
+    No fixed integer cycle numbers -> the likelihood is immune to a mis-assigned cross-gap cycle
+    count (it cannot be trapped in the flat-O-C / inflated-systematic "give-up" mode); the
+    (period, count) degeneracy is carried continuously by P.  Returns ``(resid, cyc, tm)``:
+    the per-eruption residual t_obs - nearest_model [s], the matched integer cycle numbers, and
+    the full model crossing-time sequence (for duplicate-claim / observing-window diagnostics);
+    or ``(None, None, None)`` if the sequence is invalid.  The crossing sequence is monotonic in
+    practice (|O-C| < P/4 between consecutive cycles), so index <-> cycle stays one-to-one.
+    """
+    t_obs = np.asarray(t_obs, float)
+    if not np.isfinite(P) or P <= 0:
+        return None, None, None
+    tmin, tmax = float(t_obs.min()), float(t_obs.max())
+    n_lo = int(np.floor((tmin - t0) / P)) - 3
+    n_hi = int(np.ceil((tmax - t0) / P)) + 3
+    if not (0 < n_hi - n_lo < max_cycles):
+        return None, None, None
+    tm = eruption_times_precise(np.arange(n_lo, n_hi + 1, dtype=float),
+                                t0, P, e, N_aps, omega0, tilt, incl, N_nod, psi0,
+                                r_warp=r_warp, a_rg=a_rg)
+    tm = np.sort(tm)
+    j = np.clip(np.searchsorted(tm, t_obs), 1, len(tm) - 1)
+    left = np.abs(t_obs - tm[j - 1]) <= np.abs(t_obs - tm[j])
+    idx = np.where(left, j - 1, j)
+    return t_obs - tm[idx], n_lo + idx, tm
+
+
 def physical_from_samples(flat, names):
     """Weak-field (leading-PN) SMBH inversion from posterior samples (note S6).
 

@@ -13,6 +13,9 @@ given -- and held fixed so the likelihood is smooth.  The Kerr-bound ``chi`` con
 the priors) enters as a hard likelihood cut (see :func:`qpe_fit.analytic_fit.make_loglike`).
 """
 import os
+# HDF5 file locking fails with EAGAIN on cloud-synced filesystems (Dropbox holds transient
+# locks on points.hdf5 while hashing); locking is unnecessary here (one writer per run dir).
+os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
 import argparse
 
 import numpy as np
@@ -91,12 +94,23 @@ def main(argv=None):
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--timings", default="timings.txt", help="QPE eruption times, one per line [s]")
     ap.add_argument("--errors", default="errors.txt", help="timing errors, one per line [s]")
-    ap.add_argument("--windows", default="windows.txt", help="observation windows (start stop per line) [s]; plot only")
+    ap.add_argument("--windows", default="windows.txt", help="observation windows (start stop per line) [s]")
     ap.add_argument("--priors", default="priors.json", help="prior bounds/types (JSON)")
     ap.add_argument("--init", default=None, help="initial-guess parameters (JSON); optional (blind auto-seed otherwise)")
     ap.add_argument("--output", default="ns_fit", help="sampling output directory (UltraNest log_dir)")
     ap.add_argument("--sys-err", type=float, default=0.0,
                     help="fixed systematic error [s] added in quadrature (ignored if log_fsys is in the priors)")
+    ap.add_argument("--matching", choices=["fixed", "dynamic"], default="fixed",
+                    help="eruption<->model matching: 'fixed' integer cycles (fixed once by phase "
+                         "connection; smooth likelihood, previous behaviour) or 'dynamic' "
+                         "window-local nearest-crossing matching (cycle-count-independent; "
+                         "immune to a mis-assigned cross-gap count)")
+    ap.add_argument("--windows-mode", choices=["plot", "penalty"], default="plot",
+                    help="'penalty': add the observing-window censoring term -- every model "
+                         "crossing inside a window must be claimed by an observed eruption "
+                         "(+ln pdet) or costs ln(1-pdet); 'plot' (default): windows only drawn")
+    ap.add_argument("--pdet", type=float, default=0.9,
+                    help="per-crossing detection probability for --windows-mode penalty")
     ap.add_argument("--scan-pts", type=int, default=8000, help="period-scan grid points (cycle-fixing, used when no --init)")
     ap.add_argument("--n-nod-scan", type=int, default=12, help="cycle-fixing MAP multi-start nodes over N_nod; 1 = single start")
     ap.add_argument("--map-starts", type=int, default=3, help="cycle-fixing MAP random restarts per N_nod node")
@@ -117,18 +131,32 @@ def main(argv=None):
     args = ap.parse_args(argv)
 
     os.makedirs(args.output, exist_ok=True)
-    priors, names, chi_bounds, jitter = analytic_fit.load_priors(args.priors)
+    priors, names, chi_bounds, jitter, warp, se_bounds = analytic_fit.load_priors(args.priors)
     if chi_bounds:
         print(f"Kerr-bound prior: enforcing {chi_bounds[0]:g} <= spin chi <= {chi_bounds[1]:g} "
-              f"(joint constraint on N_aps, N_nod)")
+              f"(joint weak-field constraint on N_aps, N_nod)")
+    if se_bounds:
+        print(f"EXACT-Kerr spin prior: {se_bounds[0]:g} <= a_star <= {se_bounds[1]:g} "
+              f"(unreachable (N_aps, N_nod) combinations rejected)")
+    if warp:
+        print("warp mode: theta_warp/r_warp sampled; local tilt beta(r_cross) from the warp profile")
     t_obs, t_err, windows = analytic_fit.load_data(args.timings, args.errors, args.windows)
     baseline = (t_obs[-1] - t_obs[0]) / 86400.0
     print(f"{len(t_obs)} eruptions, baseline {baseline:.1f} d; "
-          f"systematic: {'fitted (log_fsys)' if jitter else f'{args.sys_err:.0f} s fixed'}")
+          f"systematic: {'fitted (log_fsys)' if jitter else f'{args.sys_err:.0f} s fixed'}; "
+          f"matching: {args.matching}"
+          + (f"; window censoring pdet={args.pdet:g}" if args.windows_mode == "penalty" else ""))
+    if args.windows_mode == "penalty" and windows is None:
+        raise SystemExit(f"--windows-mode penalty needs a readable windows file ({args.windows})")
 
-    n_fixed = _fix_cycles(args, names, priors, t_obs, t_err, chi_bounds)
+    # dynamic matching needs no cycle fixing (the likelihood re-matches at every call)
+    n_fixed = (np.zeros(len(t_obs)) if args.matching == "dynamic"
+               else _fix_cycles(args, names, priors, t_obs, t_err, chi_bounds))
 
-    base_loglike = analytic_fit.make_loglike(t_obs, t_err, names, n_fixed, args.sys_err, chi_bounds)
+    base_loglike = analytic_fit.make_loglike(
+        t_obs, t_err, names, n_fixed, args.sys_err, chi_bounds,
+        warp=warp, matching=args.matching, spin_exact_bounds=se_bounds,
+        windows=(windows if args.windows_mode == "penalty" else None), pdet=args.pdet)
 
     def loglike(params):
         # UltraNest wants finite log-likelihoods; map the model's -inf (Kerr-bound / non-finite) to a
@@ -155,8 +183,23 @@ def main(argv=None):
     theta_map = np.asarray(result["maximum_likelihood"]["point"], float)
     logz, logzerr = float(result["logz"]), float(result["logzerr"])
 
+    if args.matching == "dynamic":
+        # cycles were never fixed; derive them from the max-likelihood point for the plots
+        i = {k: names.index(k) for k in names}
+        a_rg = None
+        if warp:
+            from . import kerr
+            a_rg = kerr.physical_from_ratios(theta_map[i["P"]], theta_map[i["N_aps"]],
+                                             theta_map[i["N_nod"]], theta_map[i["e"]],
+                                             theta_map[i["incl"]])[2]
+        _, n_fixed, _ = analytic.matched_resid(
+            t_obs, theta_map[i["t0"]], theta_map[i["P"]], theta_map[i["e"]], theta_map[i["N_aps"]],
+            theta_map[i["omega0"]], np.radians(theta_map[i["theta_warp" if warp else "beta"]]),
+            np.radians(theta_map[i["incl"]]), theta_map[i["N_nod"]], theta_map[i["psi0"]],
+            r_warp=(theta_map[i["r_warp"]] if warp else None), a_rg=a_rg)
+
     summary = analytic_fit.summarise(flat, theta_map, names, {"logz": logz, "logzerr": logzerr})
-    analytic_fit.save_physical(flat, names, args.output)
+    analytic_fit.save_physical(flat, names, args.output, exact=(warp or se_bounds is not None))
     np.save(os.path.join(args.output, "samples.npy"), flat)
     import json
     with open(os.path.join(args.output, "summary.json"), "w") as f:
