@@ -1,0 +1,15 @@
+{
+  "title": "QPE-FIT: timing models for quasi-periodic eruptions",
+  "upload_type": "software",
+  "version": "0.3.0",
+  "description": "QPE-FIT is a Bayesian parameter-estimation tool for the eruption times of quasi-periodic eruptions (QPEs), under the model in which the eruptions are produced by an extreme mass-ratio inspiral colliding with the accretion disk of a massive black hole. It fits a closed-form analytic eruption-timing model, with apsidal and nodal precession from the exact Kerr geodesic frequencies and an optional warped-disk geometry, using either ensemble MCMC (emcee) or nested sampling (UltraNest), and generates mock eruption times from exact Kerr geodesic or post-Newtonian orbits.",
+  "creators": [
+    {
+      "name": "Chakraborty, Joheen",
+      "affiliation": "Massachusetts Institute of Technology",
+      "orcid": "0000-0002-0568-6000"
+    }
+  ],
+  "license": "MIT",
+  "keywords": ["quasi-periodic eruptions", "extreme mass-ratio inspirals", "accretion disks", "Kerr geodesics", "timing analysis", "Bayesian inference"]
+}

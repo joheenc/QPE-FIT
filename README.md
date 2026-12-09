@@ -7,7 +7,7 @@ This repository contains the code for `QPE-FIT`, a Bayesian parameter estimation
 - **`mcmc`** (default): affine-invariant ensemble MCMC with [emcee](https://emcee.readthedocs.io/).
 - **`ns`**: nested sampling with [UltraNest](https://johannesbuchner.github.io/UltraNest), which additionally returns the Bayesian evidence log *Z* (useful for model comparison, e.g. with/without a fitted systematic).
 
-Both samplers fit the same model and likelihood. The analytic model is ~10⁴× cheaper than integrating the full post-Newtonian Kerr EMRI-disk trajectory, and it self-seeds (period scan → MAP → covariance), so no initial guess is required. Posterior samples are inverted to the weak-field black-hole parameters (mass, spin, semimajor axis) via the leading-PN relations.
+Both samplers fit the same model and likelihood. The analytic model is ~10⁴× cheaper than integrating the full post-Newtonian Kerr EMRI-disk trajectory, and it self-seeds (period scan → MAP → covariance), so no initial guess is required. Posterior samples are inverted to the black-hole parameters (mass, spin, semimajor axis), either with the leading-PN relations or, for warped-disk fits and fits with an exact-spin constraint, with the exact Kerr geodesic frequencies (prograde and retrograde orbits).
 
 The [original paper](https://arxiv.org/abs/2508.20162) fit the full geodesic EMRI-disk trajectory; this package ships the fast analytic timing model (mock data can still be generated from the exact Kerr geodesic or the post-Newtonian trajectory — see `qpe-gen`).
 
@@ -63,6 +63,8 @@ qpe-fit --sampler ns --priors priors.json    # nested sampling + evidence log Z
 ```
 
 **Key arguments (both samplers):** `--timings`, `--errors`, `--windows`, `--priors`, `--output`, `--init` (optional JSON initial guess), `--sys-err` (fixed systematic error [s]; ignored if `log_fsys` is sampled), and the auto-seed controls `--scan-pts` / `--n-nod-scan` / `--map-starts`.
+- `--matching {fixed,dynamic}`: `fixed` (default) holds the integer cycle number of each eruption fixed after phase connection; `dynamic` matches each eruption to the nearest model crossing within its observing window, so the likelihood does not depend on a cycle count across data gaps.
+- `--windows-mode {plot,penalty}` and `--pdet`: with `penalty`, every model crossing inside an observing window must be matched by an observed eruption (detection probability `--pdet`, default 0.9); with `plot` (default) the windows are only drawn.
 - `--sampler mcmc` adds: `--nwalkers` (64), `--nsteps` (20000), `--burnin-frac` (0.5), `--thin` (10), `--ball-frac` (0.02).
 - `--sampler ns` adds: `--nlive` (600), `--min-ess` (400), `--frac-remain` (0.01), `--dkl` (0.5), and the step-sampler controls `--stepsampler` / `--direction` / `--region` / `--popsize` / `--nsteps`.
 
@@ -78,10 +80,13 @@ qpe-fit --sampler ns --priors priors.json    # nested sampling + evidence log Z
 - `psi0`: initial nodal phase (radians)
 - `log_fsys` *(optional)*: log₁₀ of a fitted white-noise systematic $\sigma_\mathrm{sys} = f_\mathrm{sys}\,P$; include it in the priors to *fit* the systematic instead of fixing it with `--sys-err`.
 - `chi` *(optional; a constraint, not a sampled parameter)*: a joint Kerr-bound prior on the weak-field spin $\chi(N_\mathrm{aps}, N_\mathrm{nod})$, e.g. `"chi": {"bounds": [0, 1]}`.
+- `spin_exact` *(optional; a constraint)*: bounds on the exact Kerr spin from the full inversion of $(P, N_\mathrm{aps}, N_\mathrm{nod}, e, i)$, e.g. `"spin_exact": {"bounds": [0, 0.998]}`; combinations that no Kerr orbit can reach are rejected.
+
+**Warped disk** *(optional)*: replace `beta` with `theta_warp` (maximum warp tilt, degrees) and add `r_warp` (warp radius, $r_g$). The local disk tilt at each crossing then follows $\beta(r) = \arcsin[\sin\theta_\mathrm{w}\, e^{-2\sqrt{r_\mathrm{warp}/r}}]$ at the crossing radius, which uses the exact Kerr inversion. With `--sampler mcmc`, warped-disk fits need `--init`.
 
 Each parameter's prior entry takes `bounds` and an optional `type` (`"uniform"` default, or `"log"` for a log-uniform prior); phase parameters take `"wrapped": true`.
 
-Outputs (in the `--output` directory — `analytic_fit/` for mcmc, `ns_fit/` for ns): `samples.npy`, `summary.json`, `physical_summary.json` (weak-field $M$, spin, semimajor axis), plus corner, O-C, and timing-residual plots. `--sampler mcmc` also writes `logprob.npy`; `--sampler ns` reports the evidence log *Z* and writes the UltraNest run directories.
+Outputs (in the `--output` directory — `analytic_fit/` for mcmc, `ns_fit/` for ns): `samples.npy`, `summary.json`, `physical_summary.json` ($M$, spin, semimajor axis; exact Kerr for warped-disk or `spin_exact` fits, with the weak-field values kept for reference), plus corner, O-C, and timing-residual plots. `--sampler mcmc` also writes `logprob.npy`; `--sampler ns` reports the evidence log *Z* and writes the UltraNest run directories.
 
 ## Example Workflow
 
